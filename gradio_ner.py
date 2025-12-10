@@ -9,6 +9,8 @@ def procesar_texto(text_input, funcionalidad, labels_input) -> str:
 
     funcionalidad = funcionalidad.strip().lower()
 
+    labels_input = labels_input.lower()
+
     if funcionalidad == "ner":
         labels = {}
         for item in labels_input.split(","):
