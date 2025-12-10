@@ -214,4 +214,11 @@ __marimo__/
 *.pt
 *.png
 *.pdf
-ner/models/*
+
+# Models 
+
+*.json
+*.safetensors
+*.md
+*.model 
+*.gitattributes
