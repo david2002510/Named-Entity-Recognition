@@ -214,3 +214,4 @@ __marimo__/
 *.pt
 *.png
 *.pdf
+ner/models/*
