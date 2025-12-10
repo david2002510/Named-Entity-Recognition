@@ -5,7 +5,7 @@ description = "Named Entity Recognition AI Module"
 authors = [
     {name = "david2002510",email = "davidtrabajo1917@gmail.com"}
 ]
-requires-python = ">=3.13,<3.15"
+requires-python = ">=3.11,<3.15"
 dependencies = [
     "gliner2 (>=1.1.2,<2.0.0)",
     "gradio (>=6.1.0,<7.0.0)",
