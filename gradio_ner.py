@@ -1,44 +1,58 @@
 import gradio as gr
 from ner.model import GLINER
 from ner.utils import *
+import json
+
+def update_fields_visibility(choice):
+    if choice.lower() == "structure" or choice.lower() == "classification" or choice.lower() == "ner":
+        # Devuelve un componente Textbox nuevo, con visible=True
+        return gr.Textbox(
+            label="Subcampos o Descripcion",
+            placeholder="name, price, features, availability, [positive,negative]",
+            visible=True
+        )
+    else:
+        # Devuelve un “vacío” que oculta el Textbox
+        return gr.Textbox(visible=False)
 
 
+def procesar_texto(text_input, funcionalidad, labels_json) -> str:
+    """
+    Construye el esquema GLiNER2 a partir del JSON esqueleto y procesa el texto.
+    labels_json: JSON generado con subkeys, por ejemplo desde finalizar().
+    """
+    # Cargar esquema desde JSON
+    try:
+        schema_dict = json.loads(labels_json)
+    except Exception as e:
+        return f"Error al cargar JSON: {str(e)}"
 
-def procesar_texto(text_input, funcionalidad, labels_input) -> str:
     schema = extractor.create_schema()
-
     funcionalidad = funcionalidad.strip().lower()
 
-    labels_input = labels_input.lower()
-
     if funcionalidad == "ner":
-        labels = {}
-        for item in labels_input.split(","):
-            if ":" in item:
-                key, desc = item.split(":", 1)
-                labels[key.strip()] = desc.strip()
-            else:
-                key = item.strip()
-                labels[key] = f"Extract {key}"
-        schema = schema.entities(labels)
-
-    elif funcionalidad == "relations":
-        if labels_input.strip():
-            rel_list = [r.strip() for r in labels_input.split(",")]
-            schema = schema.relations(rel_list)
+        for key in schema_dict.get("entities", {}):
+            schema = schema.entities({key: f"Extract {key}"})
 
     elif funcionalidad == "classification":
-        category,choices = parse_classification(labels_input)
-        schema = schema.classification(category,choices)
+        for field_name, values_str in schema_dict.get("classification", []).items():
+            field, choices = parse_classification(field_name, values_str)
+            schema = schema.classification(field, choices)
+
+    elif funcionalidad == "relations":
+        for key in schema_dict.get("relations", {}):
+            schema = schema.relations([key])
 
     elif funcionalidad == "structure":
-        struct_name, fields = parse_structure(labels_input)
-        struct = schema.structure(struct_name)
-        for name, dtype, choices in fields:
-            if choices:
-                struct = struct.field(name, dtype=dtype, choices=choices)
-            else:
-                struct = struct.field(name, dtype=dtype)
+        for struct_name, records in schema_dict.get("structure", {}).items():
+                if not records:
+                    continue
+                record_str = ",".join(records[0].keys())  # "name,price,features"
+                struct_name_parsed, fields = parse_structure(f"{struct_name},{record_str}")
+                struct = schema.structure(struct_name_parsed)
+                # Añadir campos usando el parser
+                for field_name, dtype, choices in fields:
+                    struct = struct.field(field_name, dtype=dtype, choices=choices)
 
     else:
         return "Funcionalidad no soportada."
@@ -51,6 +65,7 @@ def procesar_texto(text_input, funcionalidad, labels_input) -> str:
 with gr.Blocks() as interface:
     gr.Markdown("## GLiNER2 Multi-Task Extraction")
 
+
     funcionalidad = gr.Dropdown(
         label="Funcionalidad",
         choices=["NER", "Relations", "Classification", "Structure"],
@@ -60,33 +75,95 @@ with gr.Blocks() as interface:
     with gr.Row():
         input_text = gr.Textbox(
             label="Texto Input",
-            lines=10,  
-            max_lines=50,           
+            lines=24,
+            max_lines=50,
             placeholder="Introduce aquí el texto…"
         )
 
-        labels_input = gr.Textbox(
-            label="Etiquetas / Relaciones / Clasificaciones / Campos",
-            placeholder="Introduce valores separados por comas",
-            lines=10,  
-            max_lines=50 
-        )
+        with gr.Column():
 
-    boton = gr.Button("Procesar")
+            labels_input = gr.Textbox(
+                label="JSON de Esqueleto",
+                lines=15,
+                interactive=False,  # solo mostrar el JSON generado
+                placeholder="El JSON esqueleto aparecerá aquí"
+            )
+
+            btn_add = gr.Button("Agregar Campo")
+            btn_fin = gr.Button("Generar JSON")
+            btn_clear = gr.Button("Limpiar JSON")
 
 
     with gr.Row():
-        output_text = gr.Textbox(
-            label="Resultado",
-            lines=20
+
+        estado = gr.State(crear_estado())
+
+        subkey_input = gr.Textbox(
+            label="Campo",
+            placeholder="Ej: person, sentiment, works_for, product_info"
+        )
+        # Esta definición se reemplaza dinámicamente
+        fields_input = gr.Textbox(
+            label="Sub-CamposCampos",
+            placeholder="name, price, features, availability",
+            visible=True
         )
 
-        boton.click(
-            fn=procesar_texto,
-            inputs=[input_text,funcionalidad,labels_input],
-            outputs=output_text
+        # Cuando cambia el dropdown, se actualiza la definición de fields_input
+        funcionalidad.change(
+            fn=update_fields_visibility,
+            inputs=[funcionalidad],
+            outputs=[fields_input]
         )
 
+        # --- Agregar subkey ---
+        def add_subkey_gui(subkey_val, fields_val, funcionalidad_val,estado):
+            fields = [f.strip() for f in fields_val.split(",")] if fields_val else None
+            estado = agregar_subkey(funcionalidad_val, subkey_val.strip(), estado, fields)
+            return "", "",estado  # limpiar inputs
+
+        btn_add.click(
+            add_subkey_gui,
+            inputs=[subkey_input, fields_input, funcionalidad,estado],
+            outputs=[subkey_input, fields_input,estado]
+        )
+
+        # --- Generar JSON esqueleto ---
+        def generate_json_gui(funcionalidad_val,estado):
+            return finalizar(funcionalidad_val, estado)
+
+        btn_fin.click(
+            generate_json_gui,
+            inputs=[funcionalidad,estado],
+            outputs=[labels_input,estado]
+        )
+
+        #--- Limpiar el JSON---
+        def clear_json_gui(estado):
+            estado = crear_estado()
+            return estado
+
+        # Botón para limpiar
+        btn_clear.click(
+            fn=clear_json_gui,
+            inputs=[estado],
+            outputs=[estado]  # actualizar gr.State
+        )
+    # ------------------------
+    # Botón de procesamiento final
+    # ------------------------
+    boton = gr.Button("Procesar")
+
+    output_text = gr.Textbox(
+        label="Resultado",
+        lines=20
+    )
+
+    boton.click(
+        fn=procesar_texto,
+        inputs=[input_text, funcionalidad, labels_input],
+        outputs=output_text
+    )
 
 
 # Lanzar la app
